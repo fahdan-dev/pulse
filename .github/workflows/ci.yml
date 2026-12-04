@@ -22,6 +22,20 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
 
+      - name: Validate PowerShell scripts
+        shell: pwsh
+        run: |
+          $files = @('install.ps1') + (Get-ChildItem scripts\*.ps1).FullName
+          foreach ($file in $files) {
+            $tokens = $null
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($file, [ref]$tokens, [ref]$errors)
+            if ($errors.Count -gt 0) {
+              $errors | ForEach-Object { Write-Error "$file`: $($_.Message)" }
+              exit 1
+            }
+          }
+
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 

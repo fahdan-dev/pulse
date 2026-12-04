@@ -29,7 +29,32 @@ A fast, lightweight terminal system monitor written in Rust using Ratatui, Cross
 
 ## Installation
 
-### Option 1: Prebuilt Windows x86_64 Release Binary
+### Option 1: One-Line Installer (Recommended)
+
+Run in PowerShell or Windows Terminal (no administrator rights required):
+
+```powershell
+irm https://raw.githubusercontent.com/fahdan-dev/pulse/main/install.ps1 | iex
+```
+
+This opens an interactive installer menu where you can install/update `pulse`, add it to your user `PATH`, create Start Menu / Desktop shortcuts, check status, launch `pulse`, or uninstall cleanly.
+
+**Non-interactive install / update / uninstall:**
+
+```powershell
+# Install silently (adds %LOCALAPPDATA%\pulse to user PATH + Start Menu shortcut)
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/fahdan-dev/pulse/main/install.ps1))) -Action install -Quiet
+
+# Install with a Desktop shortcut
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/fahdan-dev/pulse/main/install.ps1))) -Action install -DesktopShortcut
+
+# Uninstall cleanly
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/fahdan-dev/pulse/main/install.ps1))) -Action uninstall -Force
+```
+
+The installer verifies the release download against `pulse.exe.sha256` before installing to `%LOCALAPPDATA%\pulse\pulse.exe`.
+
+### Option 2: Direct Binary Download
 
 Download the latest release from GitHub:
 
@@ -53,7 +78,7 @@ Run directly from PowerShell or Windows Terminal:
 .\dist\pulse.exe
 ```
 
-### Option 2: Build from Source
+### Option 3: Build from Source
 
 Requires Rust `1.82+` on Windows (`x86_64-pc-windows-msvc` or `x86_64-pc-windows-gnu`):
 
@@ -70,9 +95,9 @@ Run `--demo` if you want to preview the UI with animated synthetic data:
 .\target\release\pulse.exe --demo
 ```
 
-### Optional: PowerShell shortcut
+### Optional: Local Repo PowerShell Shortcut
 
-The repository includes an idempotent installer that adds a `pulse` function to your PowerShell profile and creates a Desktop shortcut:
+If you cloned the repository and want `pulse` wired directly to `dist\pulse.exe`:
 
 ```powershell
 .\scripts\install-shortcut.ps1
