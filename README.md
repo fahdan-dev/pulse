@@ -35,6 +35,14 @@ Download the latest release from GitHub:
 
 **[Download pulse.exe v1.0.0](https://github.com/fahdan-dev/pulse/releases/download/v1.0.0/pulse.exe)**
 
+SHA-256: `13fe81ecfd073a5b8e8839e849bd7d90997b9e14343cbdfdc38aa0342b145da8`
+
+Verify the download in PowerShell:
+
+```powershell
+Get-FileHash .\pulse.exe -Algorithm SHA256
+```
+
 Or use the copy included in the repository:
 
 - `dist/pulse.exe` (also built at `target/release/pulse.exe`)
