@@ -4,11 +4,18 @@ All notable changes to pulse are documented here.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-23
+
+### Added
+
+- Interactive winutil-style PowerShell installer (`install.ps1`) with a menu, silent install/update/uninstall, user `PATH` setup, Start Menu and Desktop shortcuts, checksum-verified downloads, status reporting, and CI syntax validation.
+
 ### Changed
 
 - Process matching, sorting, and selection now avoid heap allocations: the snapshot is sorted in place, `visible_processes()` is a lazy iterator, and PID digits are matched from a stack buffer instead of formatted strings.
 - Process search now matches space-separated terms as a case-insensitive AND search against process names or PID substrings, jumps to the first match when searching hides the selected PID, and shows an empty state when nothing matches. The UI label is now **Search**.
 - The process table renders visible rows by reference instead of cloning every process each frame.
+- Updated the LICENSE copyright holder.
 
 ## [1.0.0] - 2026-12-05
 

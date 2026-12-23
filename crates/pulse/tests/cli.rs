@@ -21,7 +21,8 @@ fn help_and_version_exit_cleanly() {
         .output()
         .expect("run --version");
     assert!(version.status.success());
-    assert!(String::from_utf8_lossy(&version.stdout).contains("pulse 1.0.0"));
+    assert!(String::from_utf8_lossy(&version.stdout)
+        .contains(concat!("pulse ", env!("CARGO_PKG_VERSION"))));
 }
 
 #[test]

@@ -58,9 +58,9 @@ The installer verifies the release download against `pulse.exe.sha256` before in
 
 Download the latest release from GitHub:
 
-**[Download pulse.exe v1.0.0](https://github.com/fahdan-dev/pulse/releases/download/v1.0.0/pulse.exe)**
+**[Download pulse.exe v1.1.0](https://github.com/fahdan-dev/pulse/releases/download/v1.1.0/pulse.exe)**
 
-SHA-256: `13fe81ecfd073a5b8e8839e849bd7d90997b9e14343cbdfdc38aa0342b145da8`
+SHA-256: `ae08f4a9c494300122b9f99137e87948792efe2efdc6e3e5ec14a627e7810a10`
 
 Verify the download in PowerShell:
 
