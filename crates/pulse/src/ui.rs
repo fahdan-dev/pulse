@@ -685,7 +685,7 @@ fn render_processes(frame: &mut Frame<'_>, area: Rect, state: &mut AppState) {
     if state.filter_editing || filter_active {
         let cursor = if state.filter_editing { "_" } else { "" };
         title_spans.push(Span::styled(
-            format!("· filter: \"{}{}\" ", state.filter, cursor),
+            format!("· search: \"{}{}\" ", state.filter, cursor),
             Style::default().fg(ACCENT_EMERALD),
         ));
     }
@@ -805,7 +805,7 @@ fn render_footer(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
     let line = if state.filter_editing {
         Line::from(vec![
             Span::styled(
-                " Filter: ",
+                " Search: ",
                 Style::default()
                     .fg(ACCENT_EMERALD)
                     .add_modifier(Modifier::BOLD),
@@ -827,7 +827,7 @@ fn render_footer(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
     } else {
         Line::from(vec![
             hint("q", "Quit"),
-            hint("/", "Filter"),
+            hint("/", "Search"),
             hint("c/m/p/n", "Sort"),
             hint("r", "Rev"),
             hint("Enter", "Inspect"),
@@ -1004,7 +1004,7 @@ fn render_help_modal(frame: &mut Frame<'_>, area: Rect) {
         ("j / k / ↑ / ↓", "Move process selection"),
         ("PgUp / PgDn / g / G", "Page or jump to top/bottom"),
         ("Enter / i", "Inspect selected process"),
-        ("/", "Filter name/PID (spaces = AND)"),
+        ("/", "Search name/PID (spaces = AND)"),
         ("c / m / p / n / t / T", "Sort by CPU, Memory, PID, Name, Threads, Time"),
         ("Tab / r", "Cycle sort column / Reverse sort order"),
         ("Space / F5", "Pause or resume / Force immediate sample"),
@@ -1079,6 +1079,7 @@ mod tests {
             assert!(text.contains("rust-analyzer.exe"));
             if w >= 100 {
                 assert!(text.contains("?:Help"));
+                assert!(text.contains("/:Search"));
             }
         }
     }
@@ -1089,6 +1090,7 @@ mod tests {
         let mut state = AppState::new(Config::default(), None, true);
         state.apply_snapshot(demo.next_snapshot(), Duration::from_millis(4));
         state.filter = "definitely-not-running".to_string();
+        state.filter_editing = true;
         state.sync_selection();
 
         let backend = TestBackend::new(100, 30);
@@ -1097,6 +1099,8 @@ mod tests {
         let text = buffer_text(&terminal);
         assert!(text.contains("No processes match"));
         assert!(text.contains("0/"));
+        assert!(text.contains("search:"));
+        assert!(text.contains("Search:"));
     }
 
     #[test]
@@ -1118,6 +1122,8 @@ mod tests {
 
         state.modal = ActiveModal::Help;
         terminal.draw(|f| render(f, &mut state)).expect("draw help");
-        assert!(buffer_text(&terminal).contains("Keyboard Shortcuts"));
+        let help_text = buffer_text(&terminal);
+        assert!(help_text.contains("Keyboard Shortcuts"));
+        assert!(help_text.contains("Search name/PID"));
     }
 }

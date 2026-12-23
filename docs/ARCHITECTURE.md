@@ -7,7 +7,7 @@ Pulse is split into two workspace crates so operating-system data collection nev
 |                        crates/pulse (binary)                      |
 |                                                                   |
 |  main.rs (CLI + terminal guard + mpsc sampler thread)             |
-|     ├── state.rs   (AppState, HistorySeries, filtering, sorting)  |
+|     ├── state.rs   (AppState, HistorySeries, search, sorting)    |
 |     ├── config.rs  (TOML persistence, intervals, sort defaults)   |
 |     ├── ui.rs      (Ratatui layout, graphs, tables, modals)       |
 |     ├── report.rs  (--once plain-text report)                     |
@@ -81,4 +81,4 @@ In TUI mode (`crates/pulse/src/main.rs`), `Collector` lives on a dedicated `puls
 
 ### 5. Allocation-Free Process Search
 
-`AppState` owns the process list in sorted order and re-sorts it in place with `sort_unstable_by` whenever a snapshot arrives or sort settings change. `visible_processes()` returns a lazy iterator over that slice; filtering scans process names and stack-formatted PID digits with ASCII case-insensitive byte comparisons, requiring every whitespace-separated term to match. Selection, navigation, and rendering-by-reference do not clone the process list. A test-only counting global allocator in `state.rs` asserts zero allocations across matching, iteration, and selection.
+`AppState` owns the process list in sorted order and re-sorts it in place with `sort_unstable_by` whenever a snapshot arrives or sort settings change. `visible_processes()` returns a lazy iterator over that slice; search scans process names and stack-formatted PID digits with ASCII case-insensitive byte comparisons, requiring every whitespace-separated term to match. Selection, navigation, and rendering-by-reference do not clone the process list. A test-only counting global allocator in `state.rs` asserts zero allocations across matching, iteration, and selection.

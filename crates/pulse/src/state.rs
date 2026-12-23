@@ -411,7 +411,7 @@ impl AppState {
                 if !self.filter.is_empty() {
                     self.filter.clear();
                     self.sync_selection_after_filter_change();
-                    self.set_status("Cleared process filter");
+                    self.set_status("Cleared process search");
                 }
                 AppAction::None
             }
