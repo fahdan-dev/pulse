@@ -14,7 +14,7 @@ A fast, lightweight terminal system monitor written in Rust using Ratatui, Cross
 - **Memory & Commit**: Physical RAM usage, available memory, history sparkline, commit charge, and pagefile usage.
 - **Disk Volumes**: Logical drive enumeration with filesystem, volume label, capacity bars, and free/used totals.
 - **Network Throughput**: Live `RX` / `TX` byte rates, dual throughput sparklines, cumulative counters, and active interface link speeds (loopback and NDIS filter sublayers excluded for Task Manager-accurate totals).
-- **Process Table & Inspector**: Live process list sorted by `CPU%`, `MEM`, `PID`, `NAME`, `THR`, or `TIME`, real-time substring filtering (`/`), PID-anchored selection across refreshes, and an inline Process Inspector (`Enter`).
+- **Process Table & Inspector**: Live process list sorted by `CPU%`, `MEM`, `PID`, `NAME`, `THR`, or `TIME`, allocation-free case-insensitive filtering (`/`) with space-separated AND terms matched against process names or PIDs, first-match selection while typing, PID-anchored selection across refreshes, and an inline Process Inspector (`Enter`).
 - **Configurable & Low Overhead**: Background collector thread decoupled from UI rendering, configurable polling (`250 ms` – `10,000 ms`), and persistent TOML settings (`%APPDATA%\pulse\config.toml`).
 
 ## Screenshots
@@ -128,7 +128,7 @@ OPTIONS:
 | `j` / `k` or `↑` / `↓` | Move process selection |
 | `PgUp` / `PgDn` / `g` / `G` | Page or jump to top / bottom |
 | `Enter` / `i` | Inspect selected process |
-| `/` | Filter processes by name or PID (`Enter` applies, `Esc` clears) |
+| `/` | Filter processes by name or PID; space-separated terms must all match (`Enter` applies, `Esc` clears) |
 | `c` / `m` / `p` / `n` / `t` / `T` | Sort by CPU%, Memory, PID, Name, Threads, or CPU Time |
 | `Tab` / `r` | Cycle sort column / Reverse sort direction |
 | `Space` / `F5` | Pause or resume live updates / Force refresh |

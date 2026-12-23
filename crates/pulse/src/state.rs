@@ -3,6 +3,7 @@
 use crate::config::{Config, SortColumn, MAX_INTERVAL_MS, MIN_INTERVAL_MS};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use pulse_core::model::{ProcessInfo, Snapshot};
+use std::cmp::Ordering;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -78,6 +79,86 @@ impl HistorySeries {
     }
 }
 
+fn contains_ascii_case_insensitive(haystack: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    haystack
+        .windows(needle.len())
+        .any(|window| window.eq_ignore_ascii_case(needle))
+}
+
+fn compare_ascii_case_insensitive(left: &[u8], right: &[u8]) -> Ordering {
+    for (a, b) in left.iter().zip(right.iter()) {
+        let ord = a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase());
+        if ord != Ordering::Equal {
+            return ord;
+        }
+    }
+    left.len().cmp(&right.len())
+}
+
+/// Write a PID's decimal digits into `buffer` and return the used suffix.
+fn pid_digits(pid: u32, buffer: &mut [u8; 10]) -> &[u8] {
+    let mut value = pid;
+    let mut idx = buffer.len();
+    loop {
+        idx -= 1;
+        buffer[idx] = b'0' + (value % 10) as u8;
+        value /= 10;
+        if value == 0 {
+            break;
+        }
+    }
+    &buffer[idx..]
+}
+
+fn process_matches_filter(proc_info: &ProcessInfo, filter: &str) -> bool {
+    let name = proc_info.name.as_bytes();
+    let mut pid_buffer = [0u8; 10];
+    let pid = pid_digits(proc_info.pid, &mut pid_buffer);
+    for term in filter.split_ascii_whitespace() {
+        let needle = term.as_bytes();
+        if !contains_ascii_case_insensitive(name, needle)
+            && !contains_ascii_case_insensitive(pid, needle)
+        {
+            return false;
+        }
+    }
+    true
+}
+
+fn compare_processes(
+    a: &ProcessInfo,
+    b: &ProcessInfo,
+    sort_by: SortColumn,
+    desc: bool,
+) -> Ordering {
+    let ord = match sort_by {
+        SortColumn::Cpu => a
+            .cpu_percent
+            .total_cmp(&b.cpu_percent)
+            .then_with(|| a.memory_bytes.cmp(&b.memory_bytes)),
+        SortColumn::Memory => a
+            .memory_bytes
+            .cmp(&b.memory_bytes)
+            .then_with(|| a.cpu_percent.total_cmp(&b.cpu_percent)),
+        SortColumn::Pid => a.pid.cmp(&b.pid),
+        SortColumn::Name => compare_ascii_case_insensitive(a.name.as_bytes(), b.name.as_bytes())
+            .then_with(|| a.pid.cmp(&b.pid)),
+        SortColumn::Threads => a
+            .threads
+            .cmp(&b.threads)
+            .then_with(|| a.cpu_percent.total_cmp(&b.cpu_percent)),
+        SortColumn::Time => a
+            .cpu_time_secs
+            .total_cmp(&b.cpu_time_secs)
+            .then_with(|| a.pid.cmp(&b.pid)),
+    };
+    let ordered = if desc { ord.reverse() } else { ord };
+    ordered.then_with(|| a.pid.cmp(&b.pid))
+}
+
 pub struct AppState {
     pub config: Config,
     pub config_path: Option<PathBuf>,
@@ -139,119 +220,127 @@ impl AppState {
             return;
         }
         self.snapshot = snapshot;
+        self.sort_processes();
         self.sample_duration = elapsed;
         self.sample_count = self.sample_count.saturating_add(1);
         self.history.push(&self.snapshot);
         self.sync_selection();
     }
 
-    pub fn visible_processes(&self) -> Vec<&ProcessInfo> {
-        let needle = self.filter.trim().to_ascii_lowercase();
-        let mut rows: Vec<&ProcessInfo> = self
-            .snapshot
+    fn sort_processes(&mut self) {
+        let sort_by = self.config.sort_by;
+        let desc = self.config.sort_desc;
+        self.snapshot
+            .processes
+            .processes
+            .sort_unstable_by(|a, b| compare_processes(a, b, sort_by, desc));
+    }
+
+    pub fn visible_processes(&self) -> impl Iterator<Item = &ProcessInfo> + '_ {
+        let filter = self.filter.as_str();
+        self.snapshot
             .processes
             .processes
             .iter()
-            .filter(|proc_info| {
-                if needle.is_empty() {
-                    return true;
-                }
-                proc_info.name.to_ascii_lowercase().contains(&needle)
-                    || proc_info.pid.to_string().contains(&needle)
-            })
-            .collect();
-
-        let desc = self.config.sort_desc;
-        rows.sort_by(|a, b| {
-            let ord = match self.config.sort_by {
-                SortColumn::Cpu => a
-                    .cpu_percent
-                    .total_cmp(&b.cpu_percent)
-                    .then_with(|| a.memory_bytes.cmp(&b.memory_bytes)),
-                SortColumn::Memory => a
-                    .memory_bytes
-                    .cmp(&b.memory_bytes)
-                    .then_with(|| a.cpu_percent.total_cmp(&b.cpu_percent)),
-                SortColumn::Pid => a.pid.cmp(&b.pid),
-                SortColumn::Name => a
-                    .name
-                    .to_ascii_lowercase()
-                    .cmp(&b.name.to_ascii_lowercase())
-                    .then_with(|| a.pid.cmp(&b.pid)),
-                SortColumn::Threads => a
-                    .threads
-                    .cmp(&b.threads)
-                    .then_with(|| a.cpu_percent.total_cmp(&b.cpu_percent)),
-                SortColumn::Time => a
-                    .cpu_time_secs
-                    .total_cmp(&b.cpu_time_secs)
-                    .then_with(|| a.pid.cmp(&b.pid)),
-            };
-            let ordered = if desc { ord.reverse() } else { ord };
-            ordered.then_with(|| a.pid.cmp(&b.pid))
-        });
-
-        rows
+            .filter(move |proc_info| process_matches_filter(proc_info, filter))
     }
 
     pub fn selected_process(&self) -> Option<&ProcessInfo> {
-        let visible = self.visible_processes();
         if let Some(pid) = self.selected_pid {
-            if let Some(found) = visible.iter().copied().find(|p| p.pid == pid) {
+            if let Some(found) = self
+                .visible_processes()
+                .find(|proc_info| proc_info.pid == pid)
+            {
                 return Some(found);
             }
         }
-        visible.get(self.selected_row).copied()
+        self.visible_processes().nth(self.selected_row)
     }
 
     /// Keep selection anchored to the same PID when sorting shifts rows.
     pub fn sync_selection(&mut self) {
-        let (row, pid) = {
-            let visible = self.visible_processes();
-            if visible.is_empty() {
-                (0, None)
-            } else if let Some(pid) = self.selected_pid {
-                if let Some(idx) = visible.iter().position(|p| p.pid == pid) {
-                    (idx, Some(pid))
-                } else {
-                    let clamped = self.selected_row.min(visible.len() - 1);
-                    (clamped, Some(visible[clamped].pid))
-                }
-            } else {
-                let clamped = self.selected_row.min(visible.len() - 1);
-                (clamped, Some(visible[clamped].pid))
+        self.sync_selection_with_fallback(false);
+    }
+
+    fn sync_selection_after_filter_change(&mut self) {
+        self.sync_selection_with_fallback(true);
+    }
+
+    fn sync_selection_with_fallback(&mut self, jump_to_first: bool) {
+        let selected_pid = self.selected_pid;
+        let preferred_row = self.selected_row;
+        let mut matched = None;
+        let mut first_pid = None;
+        let mut last_pid = None;
+        let mut preferred_pid = None;
+        let mut count = 0usize;
+
+        for (idx, proc_info) in self.visible_processes().enumerate() {
+            if idx == 0 {
+                first_pid = Some(proc_info.pid);
             }
-        };
-        self.selected_row = row;
-        self.selected_pid = pid;
+            if Some(proc_info.pid) == selected_pid {
+                matched = Some((idx, proc_info.pid));
+                break;
+            }
+            if idx == preferred_row {
+                preferred_pid = Some(proc_info.pid);
+            }
+            last_pid = Some(proc_info.pid);
+            count += 1;
+        }
+
+        if let Some((row, pid)) = matched {
+            self.selected_row = row;
+            self.selected_pid = Some(pid);
+        } else if count == 0 {
+            self.selected_row = 0;
+            self.selected_pid = None;
+        } else if jump_to_first {
+            self.selected_row = 0;
+            self.selected_pid = first_pid;
+        } else {
+            let row = preferred_row.min(count - 1);
+            let pid = if preferred_row < count {
+                preferred_pid
+            } else {
+                last_pid
+            };
+            self.selected_row = row;
+            self.selected_pid = pid;
+        }
     }
 
     fn move_selection(&mut self, delta: isize) {
-        let (row, pid) = {
-            let visible = self.visible_processes();
-            if visible.is_empty() {
-                (0, None)
-            } else {
-                let max_idx = visible.len() - 1;
-                let next = (self.selected_row as isize + delta).clamp(0, max_idx as isize) as usize;
-                (next, Some(visible[next].pid))
-            }
-        };
-        self.selected_row = row;
+        let count = self.visible_processes().count();
+        if count == 0 {
+            self.selected_row = 0;
+            self.selected_pid = None;
+            return;
+        }
+        let max_idx = count - 1;
+        let next = (self.selected_row as isize + delta).clamp(0, max_idx as isize) as usize;
+        let pid = self
+            .visible_processes()
+            .nth(next)
+            .map(|proc_info| proc_info.pid);
+        self.selected_row = next;
         self.selected_pid = pid;
     }
 
     fn jump_selection(&mut self, idx: usize) {
-        let (row, pid) = {
-            let visible = self.visible_processes();
-            if visible.is_empty() {
-                (0, None)
-            } else {
-                let next = idx.min(visible.len() - 1);
-                (next, Some(visible[next].pid))
-            }
-        };
-        self.selected_row = row;
+        let count = self.visible_processes().count();
+        if count == 0 {
+            self.selected_row = 0;
+            self.selected_pid = None;
+            return;
+        }
+        let next = idx.min(count - 1);
+        let pid = self
+            .visible_processes()
+            .nth(next)
+            .map(|proc_info| proc_info.pid);
+        self.selected_row = next;
         self.selected_pid = pid;
     }
 
@@ -262,6 +351,7 @@ impl AppState {
             self.config.sort_by = col;
             self.config.sort_desc = !matches!(col, SortColumn::Pid | SortColumn::Name);
         }
+        self.sort_processes();
         self.sync_selection();
     }
 
@@ -320,7 +410,7 @@ impl AppState {
             KeyCode::Esc => {
                 if !self.filter.is_empty() {
                     self.filter.clear();
-                    self.sync_selection();
+                    self.sync_selection_after_filter_change();
                     self.set_status("Cleared process filter");
                 }
                 AppAction::None
@@ -392,6 +482,7 @@ impl AppState {
             }
             KeyCode::Char('r') | KeyCode::Char('R') => {
                 self.config.sort_desc = !self.config.sort_desc;
+                self.sort_processes();
                 self.sync_selection();
                 AppAction::None
             }
@@ -441,15 +532,15 @@ impl AppState {
             KeyCode::Esc => {
                 self.filter_editing = false;
                 self.filter.clear();
-                self.sync_selection();
+                self.sync_selection_after_filter_change();
             }
             KeyCode::Backspace => {
                 self.filter.pop();
-                self.sync_selection();
+                self.sync_selection_after_filter_change();
             }
             KeyCode::Char(ch) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
                 self.filter.push(ch);
-                self.sync_selection();
+                self.sync_selection_after_filter_change();
             }
             _ => {}
         }
@@ -502,11 +593,13 @@ impl AppState {
                     }
                     col
                 };
+                self.sort_processes();
                 self.sync_selection();
                 AppAction::None
             }
             2 => {
                 self.config.sort_desc = !self.config.sort_desc;
+                self.sort_processes();
                 self.sync_selection();
                 AppAction::None
             }
@@ -524,6 +617,66 @@ impl AppState {
 mod tests {
     use super::*;
     use pulse_core::model::ProcessStats;
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::cell::Cell;
+
+    struct CountingAllocator;
+
+    thread_local! {
+        static ALLOCATIONS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    unsafe impl GlobalAlloc for CountingAllocator {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            ALLOCATIONS.with(|count| count.set(count.get() + 1));
+            unsafe { System.alloc(layout) }
+        }
+
+        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            unsafe { System.dealloc(ptr, layout) }
+        }
+
+        unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+            ALLOCATIONS.with(|count| count.set(count.get() + 1));
+            unsafe { System.realloc(ptr, layout, new_size) }
+        }
+    }
+
+    #[global_allocator]
+    static GLOBAL: CountingAllocator = CountingAllocator;
+
+    fn count_allocations<T>(f: impl FnOnce() -> T) -> (T, usize) {
+        ALLOCATIONS.with(|count| count.set(0));
+        let value = f();
+        let allocations = ALLOCATIONS.with(|count| count.get());
+        (value, allocations)
+    }
+
+    fn visible_pids(state: &AppState) -> Vec<u32> {
+        state
+            .visible_processes()
+            .map(|proc_info| proc_info.pid)
+            .collect()
+    }
+
+    fn process(pid: u32, name: &str, cpu_percent: f32, memory_bytes: u64) -> ProcessInfo {
+        ProcessInfo {
+            pid,
+            name: name.into(),
+            cpu_percent,
+            memory_bytes,
+            ..ProcessInfo::default()
+        }
+    }
+
+    fn type_filter(state: &mut AppState, text: &str) {
+        state.filter.clear();
+        state.filter_editing = true;
+        for ch in text.chars() {
+            state.handle_key(KeyEvent::from(KeyCode::Char(ch)));
+        }
+        state.handle_key(KeyEvent::from(KeyCode::Enter));
+    }
 
     fn sample_with_processes(procs: Vec<ProcessInfo>) -> Snapshot {
         let mut s = Snapshot::empty();
@@ -568,26 +721,156 @@ mod tests {
         ]);
         state.apply_snapshot(snap, Duration::from_millis(5));
 
-        let visible = state.visible_processes();
-        assert_eq!(
-            visible.iter().map(|p| p.pid).collect::<Vec<_>>(),
-            vec![200, 300, 100]
-        );
+        assert_eq!(visible_pids(&state), vec![200, 300, 100]);
 
         state.handle_key(KeyEvent::from(KeyCode::Char('m')));
-        let by_mem = state.visible_processes();
-        assert_eq!(
-            by_mem.iter().map(|p| p.pid).collect::<Vec<_>>(),
-            vec![300, 100, 200]
-        );
+        assert_eq!(visible_pids(&state), vec![300, 100, 200]);
 
         state.handle_key(KeyEvent::from(KeyCode::Char('/')));
         state.handle_key(KeyEvent::from(KeyCode::Char('b')));
         state.handle_key(KeyEvent::from(KeyCode::Char('e')));
         state.handle_key(KeyEvent::from(KeyCode::Enter));
-        let filtered = state.visible_processes();
-        assert_eq!(filtered.len(), 1);
-        assert_eq!(filtered[0].pid, 200);
+        assert_eq!(visible_pids(&state), vec![200]);
+    }
+
+    #[test]
+    fn filter_requires_all_whitespace_terms_to_match_name_or_pid() {
+        let mut state = AppState::new(Config::default(), None, true);
+        state.apply_snapshot(
+            sample_with_processes(vec![
+                process(14820, "rust-analyzer.exe", 40.0, 300),
+                process(9312, "msedge.exe", 30.0, 500),
+                process(4416, "Code.exe", 20.0, 200),
+                process(9313, "Notepad.exe", 10.0, 100),
+                process(0, "System Idle Process", 0.0, 0),
+            ]),
+            Duration::from_millis(4),
+        );
+
+        type_filter(&mut state, "EDGE    93");
+        assert_eq!(visible_pids(&state), vec![9312]);
+
+        type_filter(&mut state, "931");
+        assert_eq!(visible_pids(&state), vec![9312, 9313]);
+
+        type_filter(&mut state, "system 0");
+        assert_eq!(visible_pids(&state), vec![0]);
+
+        type_filter(&mut state, "msedge 4416");
+        assert!(visible_pids(&state).is_empty());
+
+        type_filter(&mut state, "CoDe");
+        assert_eq!(visible_pids(&state), vec![4416]);
+
+        type_filter(&mut state, "   ");
+        assert_eq!(visible_pids(&state), vec![14820, 9312, 4416, 9313, 0]);
+    }
+
+    #[test]
+    fn filter_change_jumps_to_first_match_when_selected_process_is_hidden() {
+        let mut state = AppState::new(Config::default(), None, true);
+        state.apply_snapshot(
+            sample_with_processes(vec![
+                process(100, "chrome-one.exe", 40.0, 100),
+                process(200, "chrome-two.exe", 30.0, 100),
+                process(300, "firefox.exe", 20.0, 100),
+                process(400, "chrome-three.exe", 10.0, 100),
+            ]),
+            Duration::from_millis(4),
+        );
+        state.handle_key(KeyEvent::from(KeyCode::Down));
+        state.handle_key(KeyEvent::from(KeyCode::Down));
+        assert_eq!(state.selected_pid, Some(300));
+
+        state.handle_key(KeyEvent::from(KeyCode::Char('/')));
+        for ch in "chrome".chars() {
+            state.handle_key(KeyEvent::from(KeyCode::Char(ch)));
+        }
+
+        assert_eq!(state.selected_pid, Some(100));
+        assert_eq!(state.selected_row, 0);
+    }
+
+    #[test]
+    fn sorts_processes_in_place_and_by_name_case_insensitively() {
+        let config = Config {
+            sort_by: SortColumn::Name,
+            sort_desc: false,
+            ..Config::default()
+        };
+        let mut state = AppState::new(config, None, true);
+        state.apply_snapshot(
+            sample_with_processes(vec![
+                process(1, "beta.exe", 10.0, 100),
+                process(2, "Alpha.exe", 20.0, 200),
+                process(3, "gamma.exe", 30.0, 300),
+            ]),
+            Duration::from_millis(4),
+        );
+
+        assert_eq!(visible_pids(&state), vec![2, 1, 3]);
+        let stored: Vec<u32> = state
+            .snapshot
+            .processes
+            .processes
+            .iter()
+            .map(|proc_info| proc_info.pid)
+            .collect();
+        assert_eq!(stored, vec![2, 1, 3]);
+
+        state.handle_key(KeyEvent::from(KeyCode::Char('r')));
+        assert_eq!(visible_pids(&state), vec![3, 1, 2]);
+        let stored: Vec<u32> = state
+            .snapshot
+            .processes
+            .processes
+            .iter()
+            .map(|proc_info| proc_info.pid)
+            .collect();
+        assert_eq!(stored, vec![3, 1, 2]);
+    }
+
+    #[test]
+    fn filtering_and_selection_are_allocation_free() {
+        let mut state = AppState::new(Config::default(), None, true);
+        state.apply_snapshot(
+            sample_with_processes(vec![
+                process(14820, "rust-analyzer.exe", 40.0, 300),
+                process(9312, "msedge.exe", 30.0, 500),
+                process(4416, "Code.exe", 20.0, 200),
+            ]),
+            Duration::from_millis(4),
+        );
+        state.filter = "EDGE 93".to_string();
+        state.sync_selection();
+
+        let key_down = KeyEvent::from(KeyCode::Down);
+        let key_up = KeyEvent::from(KeyCode::Up);
+        let key_memory = KeyEvent::from(KeyCode::Char('m'));
+        let key_reverse = KeyEvent::from(KeyCode::Char('r'));
+        let (result, allocations) = count_allocations(|| {
+            let visible_sum: usize = state
+                .visible_processes()
+                .map(|proc_info| proc_info.pid as usize)
+                .sum();
+            let selected = state
+                .selected_process()
+                .map(|proc_info| proc_info.pid as usize)
+                .unwrap_or(0);
+            let _ = state.handle_key(key_down);
+            let _ = state.handle_key(key_up);
+            visible_sum + selected
+        });
+
+        assert_eq!(result, 18_624);
+        assert_eq!(allocations, 0);
+        assert_eq!(state.selected_pid, Some(9312));
+
+        let (_, sort_allocations) = count_allocations(|| {
+            let _ = state.handle_key(key_memory);
+            let _ = state.handle_key(key_reverse);
+        });
+        assert_eq!(sort_allocations, 0);
     }
 
     #[test]

@@ -78,3 +78,7 @@ In TUI mode (`crates/pulse/src/main.rs`), `Collector` lives on a dedicated `puls
 - **UI thread** polls Crossterm input every 40 ms, drains new snapshots into `AppState`, and redraws only when a snapshot, key event, or terminal resize marks the screen dirty.
 - Interval changes (`+`/`-` or Settings) and `Space` resume/F5 refresh immediately wake the collector via `CollectorCmd` without waiting for a previous sleep to expire.
 - A `TerminalGuard` plus custom panic hook guarantees raw mode and the alternate screen are always restored on exit or panic.
+
+### 5. Allocation-Free Process Search
+
+`AppState` owns the process list in sorted order and re-sorts it in place with `sort_unstable_by` whenever a snapshot arrives or sort settings change. `visible_processes()` returns a lazy iterator over that slice; filtering scans process names and stack-formatted PID digits with ASCII case-insensitive byte comparisons, requiring every whitespace-separated term to match. Selection, navigation, and rendering-by-reference do not clone the process list. A test-only counting global allocator in `state.rs` asserts zero allocations across matching, iteration, and selection.

@@ -2,6 +2,14 @@
 
 All notable changes to pulse are documented here.
 
+## [Unreleased]
+
+### Changed
+
+- Process matching, sorting, and selection now avoid heap allocations: the snapshot is sorted in place, `visible_processes()` is a lazy iterator, and PID digits are matched from a stack buffer instead of formatted strings.
+- Process filtering now matches space-separated terms as a case-insensitive AND search against process names or PID substrings, jumps to the first match when filtering hides the selected PID, and shows an empty state when nothing matches.
+- The process table renders visible rows by reference instead of cloning every process each frame.
+
 ## [1.0.0] - 2026-12-05
 
 ### Added

@@ -3,8 +3,7 @@
 use crate::config::{CoreViewMode, SortColumn};
 use crate::state::{ActiveModal, AppState};
 use pulse_core::format;
-use pulse_core::model::ProcessInfo;
-use ratatui::layout::{Constraint, Direction, Flex, Layout, Rect};
+use ratatui::layout::{Alignment, Constraint, Direction, Flex, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
@@ -655,12 +654,8 @@ fn render_network(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
 fn render_processes(frame: &mut Frame<'_>, area: Rect, state: &mut AppState) {
     let total_count = state.snapshot.processes.processes.len();
     let total_threads = state.snapshot.processes.total_threads;
-    let visible_owned: Vec<ProcessInfo> = state
-        .visible_processes()
-        .into_iter()
-        .cloned()
-        .collect();
-    let shown_count = visible_owned.len();
+    let filter_active = !state.filter.is_empty();
+    let shown_count = state.visible_processes().count();
 
     let mut title_spans = vec![
         Span::styled(
@@ -670,10 +665,10 @@ fn render_processes(frame: &mut Frame<'_>, area: Rect, state: &mut AppState) {
                 .add_modifier(Modifier::BOLD),
         ),
         Span::styled(
-            if state.filter.is_empty() {
-                format!("({total_count} · {total_threads} thr) ")
-            } else {
+            if filter_active {
                 format!("({shown_count}/{total_count} · {total_threads} thr) ")
+            } else {
+                format!("({total_count} · {total_threads} thr) ")
             },
             Style::default().fg(TEXT_MUTED),
         ),
@@ -687,7 +682,7 @@ fn render_processes(frame: &mut Frame<'_>, area: Rect, state: &mut AppState) {
         ),
     ];
 
-    if state.filter_editing || !state.filter.is_empty() {
+    if state.filter_editing || filter_active {
         let cursor = if state.filter_editing { "_" } else { "" };
         title_spans.push(Span::styled(
             format!("· filter: \"{}{}\" ", state.filter, cursor),
@@ -732,7 +727,8 @@ fn render_processes(frame: &mut Frame<'_>, area: Rect, state: &mut AppState) {
     .height(1);
 
     let name_width = (inner.width as usize).saturating_sub(55).max(12);
-    let rows = visible_owned.iter().map(|proc_info| {
+    let selected_row = state.selected_row;
+    let rows = state.visible_processes().map(|proc_info| {
         let cpu_color = if proc_info.cpu_percent >= 25.0 {
             ACCENT_RED
         } else if proc_info.cpu_percent >= 5.0 {
@@ -779,10 +775,30 @@ fn render_processes(frame: &mut Frame<'_>, area: Rect, state: &mut AppState) {
         .highlight_symbol("▸ ");
 
     let mut table_state = TableState::default();
-    if !visible_owned.is_empty() {
-        table_state.select(Some(state.selected_row.min(visible_owned.len() - 1)));
+    if shown_count > 0 {
+        table_state.select(Some(selected_row.min(shown_count - 1)));
     }
     frame.render_stateful_widget(table, area, &mut table_state);
+
+    if shown_count == 0 {
+        let message = if filter_active {
+            format!("No processes match \"{}\"", state.filter.trim())
+        } else {
+            "No processes found".to_string()
+        };
+        let body = Rect {
+            x: inner.x,
+            y: inner.y.saturating_add(1),
+            width: inner.width,
+            height: inner.height.saturating_sub(1),
+        };
+        frame.render_widget(
+            Paragraph::new(message)
+                .style(Style::default().fg(TEXT_MUTED))
+                .alignment(Alignment::Center),
+            body,
+        );
+    }
 }
 
 fn render_footer(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
@@ -988,7 +1004,7 @@ fn render_help_modal(frame: &mut Frame<'_>, area: Rect) {
         ("j / k / ↑ / ↓", "Move process selection"),
         ("PgUp / PgDn / g / G", "Page or jump to top/bottom"),
         ("Enter / i", "Inspect selected process"),
-        ("/", "Filter processes by name or PID (Esc clears)"),
+        ("/", "Filter name/PID (spaces = AND)"),
         ("c / m / p / n / t / T", "Sort by CPU, Memory, PID, Name, Threads, Time"),
         ("Tab / r", "Cycle sort column / Reverse sort order"),
         ("Space / F5", "Pause or resume / Force immediate sample"),
@@ -1065,6 +1081,22 @@ mod tests {
                 assert!(text.contains("?:Help"));
             }
         }
+    }
+
+    #[test]
+    fn renders_empty_filter_state() {
+        let mut demo = DemoSampler::new();
+        let mut state = AppState::new(Config::default(), None, true);
+        state.apply_snapshot(demo.next_snapshot(), Duration::from_millis(4));
+        state.filter = "definitely-not-running".to_string();
+        state.sync_selection();
+
+        let backend = TestBackend::new(100, 30);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+        terminal.draw(|f| render(f, &mut state)).expect("draw");
+        let text = buffer_text(&terminal);
+        assert!(text.contains("No processes match"));
+        assert!(text.contains("0/"));
     }
 
     #[test]
